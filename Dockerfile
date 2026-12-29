@@ -1,9 +1,10 @@
+# syntax=docker/dockerfile:1
 # Use Ubuntu 22.04 LTS as the base image
 FROM ubuntu:22.04
 
 # Set Arguments
+ARG TARGETARCH
 ARG CLIENT_VERSION=10781.21.0.0831
-ARG ZIP_FILE_REL_PATH=bin/univpn-linux-64-${CLIENT_VERSION}.zip
 ARG INSTALLER_SOURCE_DIR=/home/UniVPN
 ARG ACTUAL_INSTALL_DIR=/usr/local/UniVPN
 ARG GUI_APP_PATH=${ACTUAL_INSTALL_DIR}
@@ -51,8 +52,8 @@ RUN apt-get update && \
     net-tools \
     iproute2 \
     iputils-ping \
-    dante-server \   
-    tinyproxy \   
+    dante-server \
+    tinyproxy \
     dbus \
     tzdata \
     libx11-6 \
@@ -111,22 +112,47 @@ RUN echo "Verifying ${USERNAME} home directory..." && \
 RUN mkdir -p ${INSTALLER_SOURCE_DIR} && \
     chown ${USERNAME}:${USERNAME} ${INSTALLER_SOURCE_DIR}
 
-# Copy the installer zip file into that directory
-COPY ${ZIP_FILE_REL_PATH} ${INSTALLER_SOURCE_DIR}/installer.zip
-
 # Set the working directory TO the installer source directory
 WORKDIR ${INSTALLER_SOURCE_DIR}
 
-# Unzip the installer within this directory and remove the zip file
-RUN unzip installer.zip && \
-    rm installer.zip && \
+# Mount bin/ and extract the architecture-matching installer zip without storing the zip in a layer
+RUN --mount=type=bind,source=bin,target=/tmp/bin \
+    ARCH="${TARGETARCH:-$(uname -m)}" && \
+    case "$ARCH" in \
+      amd64|x86_64) ARCH_PATTERN="64 amd64" ;; \
+      arm64|aarch64) ARCH_PATTERN="arm64 aarch64" ;; \
+      *) echo "Error: Unsupported architecture: $ARCH" && exit 1 ;; \
+    esac && \
+    ZIP_FILE="" && \
+    for p in $ARCH_PATTERN; do \
+      if [ -f "/tmp/bin/univpn-linux-${p}-${CLIENT_VERSION}.zip" ]; then \
+        ZIP_FILE="/tmp/bin/univpn-linux-${p}-${CLIENT_VERSION}.zip"; \
+        break; \
+      fi; \
+    done && \
+    if [ -z "$ZIP_FILE" ]; then \
+      for p in $ARCH_PATTERN; do \
+        CANDIDATE=$(ls -1 /tmp/bin/univpn-linux-${p}-*.zip 2>/dev/null | sort -V | tail -n 1 || true); \
+        if [ -n "$CANDIDATE" ]; then \
+          ZIP_FILE="$CANDIDATE"; \
+          break; \
+        fi; \
+      done; \
+    fi && \
+    if [ -z "$ZIP_FILE" ]; then \
+      echo "Error: No UniVPN zip file found in bin/ for architecture $ARCH"; \
+      ls -la /tmp/bin; \
+      exit 1; \
+    fi && \
+    echo "Using installer archive: $ZIP_FILE" && \
+    unzip "$ZIP_FILE" -d ${INSTALLER_SOURCE_DIR} && \
     echo "Listing extracted files in ${INSTALLER_SOURCE_DIR}:" && \
     ls -l
 
-# Find and verify the installer file (supports both univpn-linux-64 and univpn-linux-amd64 patterns)
-RUN INSTALLER_RUN_FILE=$(ls univpn-linux-*-*.run 2>/dev/null | head -1) && \
+# Find and verify the installer file
+RUN INSTALLER_RUN_FILE=$(ls *.run 2>/dev/null | head -1) && \
     if [ -z "$INSTALLER_RUN_FILE" ]; then \
-        echo "Error: No installer file matching pattern 'univpn-linux-*-*.run' found in ${INSTALLER_SOURCE_DIR}."; \
+        echo "Error: No installer file matching '*.run' found in ${INSTALLER_SOURCE_DIR}."; \
         exit 1; \
     fi && \
     chmod +x "$INSTALLER_RUN_FILE" && \
