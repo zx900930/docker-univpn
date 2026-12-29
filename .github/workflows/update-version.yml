@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Exact version to update to (e.g., 1.2.3)'
+        description: 'Exact version to update to (e.g., 10781.21.0.0831)'
         required: true
         type: string
 
@@ -48,12 +48,21 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         id: get-version
         run: |
-          NEW_FILE=$(echo "${{ steps.changed-files.outputs.added_files }}" | grep 'bin/univpn-linux-64-.*\\.zip' | head -n 1)
-          if [ -z "$NEW_FILE" ]; then
+          VERSION=$(
+            echo "${{ steps.changed-files.outputs.added_files }}" \
+              | tr ' ' '\n' \
+              | grep -E '^bin/univpn-linux-(64|amd64|arm64|aarch64)-.*\.zip$' \
+              | sed -E 's/\.zip$//' \
+              | grep -oE '[0-9]+(\.[0-9]+)+$' \
+              | sort -V \
+              | tail -n 1 || true
+          )
+
+          if [ -z "$VERSION" ]; then
             echo "No new UniVPN zip file detected in bin/ directory. Exiting."
             exit 0
           fi
-          VERSION=$(echo "$NEW_FILE" | sed -E 's/bin\/univpn-linux-64-(.*)\\.zip/\\1/' | sed -E 's/\\.0*([0-9]+)$/\\.\\1/')
+
           echo "Detected new version: $VERSION"
           echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
 
@@ -71,29 +80,32 @@ jobs:
       - name: Update docker-compose.yml
         if: steps.final-version.outputs.VERSION != ''
         run: |
-          sed -i -E "s/image: triatk\\/univpn:.*/image: triatk\\/univpn:${{ steps.final-version.outputs.VERSION }}/" docker-compose.yml
+          sed -i -E "s|image: triatk/univpn:.*|image: triatk/univpn:${{ steps.final-version.outputs.VERSION }}|" docker-compose.yml
           echo "Updated docker-compose.yml with version ${{ steps.final-version.outputs.VERSION }}"
 
       - name: Update Dockerfile
         if: steps.final-version.outputs.VERSION != ''
         run: |
           sed -i -E "s/ARG CLIENT_VERSION=.*/ARG CLIENT_VERSION=${{ steps.final-version.outputs.VERSION }}/" Dockerfile
-          sed -i -E "s/ARG ZIP_FILE_REL_PATH=bin\\/univpn-linux-64-\\$\\{CLIENT_VERSION\\}\\.zip/ARG ZIP_FILE_REL_PATH=bin\\/univpn-linux-64-\\$\\{CLIENT_VERSION\\}\\.zip/" Dockerfile
           echo "Updated Dockerfile with version ${{ steps.final-version.outputs.VERSION }}"
           sed -i -E "s/ARG CLIENT_VERSION=.*/ARG CLIENT_VERSION=${{ steps.final-version.outputs.VERSION }}/" Dockerfile.cli
-          sed -i -E "s/ARG ZIP_FILE_REL_PATH=bin\\/univpn-linux-64-\\$\\{CLIENT_VERSION\\}\\.zip/ARG ZIP_FILE_REL_PATH=bin\\/univpn-linux-64-\\$\\{CLIENT_VERSION\\}\\.zip/" Dockerfile.cli
           echo "Updated Dockerfile.cli with version ${{ steps.final-version.outputs.VERSION }}"
 
       - name: Update README.md and README_zh.md with new version
         if: steps.final-version.outputs.VERSION != ''
         run: |
           # Detect the old version in the README files
-          OLD_VERSION=$(grep -oP '\| Release[^\|]*\| \*\*\K[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(?=\*\*)' README.md)
+          OLD_VERSION=$(grep -oP '\| Release[^\|]*\| \*\*\K[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(?=\*\*)' README.md || true)
           NEW_VERSION="${{ steps.final-version.outputs.VERSION }}"
 
           if [[ -z "$OLD_VERSION" || -z "$NEW_VERSION" ]]; then
-              echo "Could not detect version numbers properly."
-              exit 1
+            echo "Could not detect version numbers properly. Skipping README update."
+            exit 0
+          fi
+
+          if [[ "$OLD_VERSION" == "$NEW_VERSION" ]]; then
+            echo "README files are already at version $NEW_VERSION."
+            exit 0
           fi
 
           # Replace all occurrences of OLD_VERSION with NEW_VERSION in both README files
@@ -111,7 +123,7 @@ jobs:
           commit-message: "chore: Update UniVPN client to version ${{ steps.final-version.outputs.VERSION }}"
           title: "chore: Update UniVPN client to version ${{ steps.final-version.outputs.VERSION }}"
           body: |
-            This PR updates the UniVPN client version in `docker-compose.yml` and `Dockerfile` to `${{ steps.final-version.outputs.VERSION }}`.
+            This PR updates the UniVPN client version in `docker-compose.yml`, `Dockerfile`, `Dockerfile.cli`, `README.md`, and `README_zh.md` to `${{ steps.final-version.outputs.VERSION }}`.
             ${{ github.event_name == 'workflow_dispatch' && 'This is a manually triggered PR.' || 'This is an automated PR triggered by a new file push to the `bin/` directory.' }}
           branch: automated-version-update
           base: main
