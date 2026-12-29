@@ -15,6 +15,7 @@ This project provides a Docker container for the Huawei UniVPN GUI client (versi
 | Field           | Value                                                               |
 | :-------------- | :------------------------------------------------------------------ |
 | Release         | **10781.21.0.1222**                                                 |
+| Architectures   | `linux/amd64`, `linux/arm64`                                        |
 | Binary Location | Included in repository: `./bin/univpn-linux-amd64-10781.21.0.1222.zip`, `./bin/univpn-linux-arm64-10781.21.0.1222.zip` |
 | Base OS         | Ubuntu 22.04 LTS                                                    |
 | Access Method   | VNC (Port 5901), Web Browser via noVNC (Port 6901)                  |
@@ -22,6 +23,7 @@ This project provides a Docker container for the Huawei UniVPN GUI client (versi
 
 ## Key Features
 
+- **Multi-Architecture:** Supports both `linux/amd64` (x86_64) and `linux/arm64` (aarch64) for GUI and CLI images.
 - **Isolated GUI:** Run the Huawei UniVPN GUI client in a secure Docker container.
 - **Remote Access:** Access via VNC clients or a web browser (noVNC).
 - **Auto-Start & Keep-Alive:** The UniVPN client starts automatically. A keeper script monitors the process and can automatically restart it if it crashes or if the network connection is lost (Auto-Reconnect).
@@ -102,7 +104,7 @@ This project provides a Docker container for the Huawei UniVPN GUI client (versi
 
 ## CLI-Only Docker Image
 
-This repository also provides a `Dockerfile.cli` for building a command-line interface (CLI) only version of the UniVPN client. This image is suitable for environments where GUI access is not needed, such as CI/CD pipelines, scripting, or headless servers.
+This repository also provides a `Dockerfile.cli` for building a command-line interface (CLI) only version of the UniVPN client (supporting both `linux/amd64` and `linux/arm64`). This image is suitable for environments where GUI access is not needed, such as CI/CD pipelines, scripting, or headless servers.
 
 **New Dockerfile:** `Dockerfile.cli`
 **New Docker Image:** `triatk/univpn` (available on Docker Hub)

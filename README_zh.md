@@ -16,6 +16,7 @@
 | 字段           | 值                                                           |
 | :------------- | :----------------------------------------------------------- |
 | Release 版本   | **10781.21.0.1222**                                          |
+| 支持架构       | `linux/amd64`, `linux/arm64`                                 |
 | 二进制文件位置 | 包含在仓库中: `./bin/univpn-linux-amd64-10781.21.0.1222.zip`, `./bin/univpn-linux-arm64-10781.21.0.1222.zip` |
 | 基础操作系统   | Ubuntu 22.04 LTS                                             |
 | 访问方式       | VNC (端口 5901), Web 浏览器通过 noVNC (端口 6901)            |
@@ -23,6 +24,7 @@
 
 ## 主要特性
 
+- **多架构支持:** GUI 和 CLI 镜像均同时支持 `linux/amd64` (x86_64) 与 `linux/arm64` (aarch64)。
 - **隔离的 GUI:** 在安全的 Docker 容器中运行华为 UniVPN。
 - **远程访问:** 支持 VNC 客户端或 Web 浏览器 (noVNC)。
 - **自动启动与保活 (Keep-Alive):** UniVPN 客户端自动启动。内置守护脚本会监控进程，若进程崩溃或网络连接丢失（自动重连），脚本会自动重启 VPN。
@@ -102,7 +104,7 @@
 
 ## 纯命令行 (CLI) Docker 镜像
 
-本仓库还提供了一个 `Dockerfile.cli` 文件，用于构建 UniVPN 客户端的纯命令行 (CLI) 版本。此镜像适用于不需要图形界面的环境，例如 CI/CD 流水线、脚本编写或无头服务器。
+本仓库还提供了一个 `Dockerfile.cli` 文件，用于构建 UniVPN 客户端的纯命令行 (CLI) 版本（同时支持 `linux/amd64` 和 `linux/arm64`）。此镜像适用于不需要图形界面的环境，例如 CI/CD 流水线、脚本编写或无头服务器。
 
 **新的 Dockerfile:** `Dockerfile.cli`
 **新的 Docker 镜像:** `triatk/univpn-cli` (可在 Docker Hub 上找到)
