@@ -40,28 +40,30 @@ jobs:
       - name: Extract new version
         id: get-version
         run: |
-          # Get the latest bin file version
-          BIN_FILE=$(ls -1 bin/univpn-linux-*-*.zip 2>/dev/null | sort -V | tail -n 1)
-          
-          if [ -z "$BIN_FILE" ]; then
+          # Extract version across all architecture zips (64, amd64, arm64, aarch64) and pick the highest
+          BIN_VERSION=$(
+            for f in bin/univpn-linux-*-*.zip; do
+              [ -e "$f" ] && basename "$f" .zip | grep -oE '[0-9]+(\.[0-9]+)+$'
+            done | sort -V | tail -n 1 || true
+          )
+
+          if [ -z "$BIN_VERSION" ]; then
             echo "No UniVPN zip file found in bin/ directory."
             echo "VERSION=" >> $GITHUB_OUTPUT
             exit 0
           fi
-          
-          # Extract version from bin filename (e.g., univpn-linux-amd64-1.2.3.zip -> 1.2.3)
-          BIN_VERSION=$(basename "$BIN_FILE" .zip | sed -E 's/univpn-linux-(64|amd64)-//')
+
           echo "Bin version: $BIN_VERSION"
-          
+
           # Get the latest release tag from GitHub
           LATEST_RELEASE=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
             https://api.github.com/repos/${{ github.repository }}/releases/latest \
-            | grep -oP '"tag_name": "\K[^"]*' | head -1 | sed 's/^v//')
-          
+            | grep -oP '"tag_name": "\K[^"]*' | head -1 | sed 's/^v//' || true)
+
           echo "Latest release: $LATEST_RELEASE"
-          
+
           # Compare versions and set VERSION output if bin version is newer
-          if [ -z "$LATEST_RELEASE" ] || [ "$(printf '%s\n' "$LATEST_RELEASE" "$BIN_VERSION" | sort -V | tail -n1)" = "$BIN_VERSION" ] && [ "$LATEST_RELEASE" != "$BIN_VERSION" ]; then
+          if [ -z "$LATEST_RELEASE" ] || { [ "$(printf '%s\n' "$LATEST_RELEASE" "$BIN_VERSION" | sort -V | tail -n1)" = "$BIN_VERSION" ] && [ "$LATEST_RELEASE" != "$BIN_VERSION" ]; }; then
             echo "New version detected: $BIN_VERSION"
             echo "VERSION=$BIN_VERSION" >> $GITHUB_OUTPUT
           else
@@ -76,6 +78,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Login to Docker Hub
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -106,12 +109,16 @@ jobs:
         id: docker_build
         uses: docker/build-push-action@v6
         with:
-          push: true
-          platforms: linux/amd64
+          # Avoid pushing from pull requests (multi-arch builds still validate on PRs)
+          push: ${{ github.event_name != 'pull_request' }}
+          platforms: linux/amd64,linux/arm64
           # Use the specific Dockerfile from the matrix
           file: ${{ matrix.dockerfile }}
           tags: ${{ steps.meta_univpn.outputs.tags }}
           labels: ${{ steps.meta_univpn.outputs.labels }}
+          # Optional: speed up QEMU arm64 builds using GitHub Actions cache
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
   create-release:
     runs-on: ubuntu-latest
