@@ -4,6 +4,9 @@ on:
     - cron: "0 0 * * *" # Run daily at midnight UTC
   workflow_dispatch: # Allow manual triggering
 
+env:
+  CURL_UA: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
 jobs:
   check-and-download:
     runs-on: ubuntu-latest
@@ -14,13 +17,13 @@ jobs:
       - name: Get latest versions from website
         id: get-web-version
         run: |
-          curl -s https://www.leagsoft.com/doc/article/103197.html -o /tmp/leagsoft.html
+          curl -fsSL -A "$CURL_UA" "https://www.leagsoft.com/doc/article/103197.html" -o /tmp/leagsoft.html
 
-          # --- AMD64 (x86_64) ---
-          AMD64_LINK=$(grep -oE "onClick=\"toPage\('https://download\.leagsoft\.com/download/UniVPN/linux/univpn-linux-64-[^']*\.zip', 'package'\)" /tmp/leagsoft.html | head -n 1 || true)
+          # --- AMD64 (x86_64): matches both univpn-linux-64-* and univpn-linux-amd64-* ---
+          AMD64_LINK=$(grep -ioE "onclick=\"toPage\('https://download\.leagsoft\.com/download/UniVPN/linux/univpn-linux-(64|amd64)-[^']*\.zip', 'package'\)" /tmp/leagsoft.html | head -n 1 || true)
           if [ -n "$AMD64_LINK" ]; then
-            AMD64_URL=$(echo "$AMD64_LINK" | sed -E "s/.*onClick=\"toPage\('([^']+)', 'package'\).*/\1/")
-            AMD64_VERSION=$(echo "$AMD64_URL" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | tail -n 1)
+            AMD64_URL=$(echo "$AMD64_LINK" | grep -oE "https://[^']+")
+            AMD64_VERSION=$(echo "$AMD64_URL" | grep -oE '[0-9]+(\.[0-9]+)+' | tail -n 1)
             echo "Found AMD64 URL: $AMD64_URL (version: $AMD64_VERSION)"
             echo "AMD64_URL=$AMD64_URL" >> $GITHUB_OUTPUT
             echo "AMD64_VERSION=$AMD64_VERSION" >> $GITHUB_OUTPUT
@@ -29,11 +32,10 @@ jobs:
           fi
 
           # --- ARM64 (Linux ARM) ---
-          # Adjust the regex if Leagsoft uses a different naming convention for Linux ARM
-          ARM64_LINK=$(grep -oE "onClick=\"toPage\('https://download\.leagsoft\.com/download/UniVPN/[^']*\.zip', 'package'\)" /tmp/leagsoft.html | grep -iE "arm64|aarch64|linux-arm|linux_arm" | grep -viE "kylin|uos|xinchuang|itai" | head -n 1 || true)
+          ARM64_LINK=$(grep -ioE "onclick=\"toPage\('https://download\.leagsoft\.com/download/UniVPN/[^']*\.zip', 'package'\)" /tmp/leagsoft.html | grep -iE "arm64|aarch64|linux-arm|linux_arm|/arm/" | grep -viE "kylin|uos|xinchuang|itai" | head -n 1 || true)
           if [ -n "$ARM64_LINK" ]; then
-            ARM64_URL=$(echo "$ARM64_LINK" | sed -E "s/.*onClick=\"toPage\('([^']+)', 'package'\).*/\1/")
-            ARM64_VERSION=$(echo "$ARM64_URL" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | tail -n 1)
+            ARM64_URL=$(echo "$ARM64_LINK" | grep -oE "https://[^']+")
+            ARM64_VERSION=$(echo "$ARM64_URL" | grep -oE '[0-9]+(\.[0-9]+)+' | tail -n 1)
             echo "Found ARM64 URL: $ARM64_URL (version: $ARM64_VERSION)"
             echo "ARM64_URL=$ARM64_URL" >> $GITHUB_OUTPUT
             echo "ARM64_VERSION=$ARM64_VERSION" >> $GITHUB_OUTPUT
@@ -41,35 +43,39 @@ jobs:
             echo "No ARM64 download link found."
           fi
 
-          # Exit cleanly if neither link was found
           if [ -z "${AMD64_URL:-}" ] && [ -z "${ARM64_URL:-}" ]; then
             echo "No download links found on the page. Exiting."
             exit 0
           fi
 
-          # Use AMD64 version as primary version for compose/README (fallback to ARM64)
           PRIMARY_VERSION="${AMD64_VERSION:-${ARM64_VERSION:-}}"
           echo "PRIMARY_VERSION=$PRIMARY_VERSION" >> $GITHUB_OUTPUT
 
       - name: Get current local versions
         id: get-local-version
         run: |
-          LATEST_AMD64_FILE=$(ls -v bin/univpn-linux-64-*.zip 2>/dev/null | tail -n 1 || true)
-          if [ -z "$LATEST_AMD64_FILE" ]; then
+          AMD64_LOCAL_VERSION=$(
+            for f in bin/univpn-linux-64-*.zip bin/univpn-linux-amd64-*.zip; do
+              [ -e "$f" ] && basename "$f" .zip | grep -oE '[0-9]+(\.[0-9]+)+$'
+            done | sort -V | tail -n 1 || true
+          )
+          if [ -z "$AMD64_LOCAL_VERSION" ]; then
             echo "No local AMD64 zip found. Setting local version to 0."
             echo "AMD64_LOCAL_VERSION=0" >> $GITHUB_OUTPUT
           else
-            AMD64_LOCAL_VERSION=$(echo "$LATEST_AMD64_FILE" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | tail -n 1)
             echo "Current local AMD64 version: $AMD64_LOCAL_VERSION"
             echo "AMD64_LOCAL_VERSION=$AMD64_LOCAL_VERSION" >> $GITHUB_OUTPUT
           fi
 
-          LATEST_ARM64_FILE=$(ls -v bin/univpn-linux-arm64-*.zip 2>/dev/null | tail -n 1 || true)
-          if [ -z "$LATEST_ARM64_FILE" ]; then
+          ARM64_LOCAL_VERSION=$(
+            for f in bin/univpn-linux-arm64-*.zip bin/univpn-linux-aarch64-*.zip; do
+              [ -e "$f" ] && basename "$f" .zip | grep -oE '[0-9]+(\.[0-9]+)+$'
+            done | sort -V | tail -n 1 || true
+          )
+          if [ -z "$ARM64_LOCAL_VERSION" ]; then
             echo "No local ARM64 zip found. Setting local version to 0."
             echo "ARM64_LOCAL_VERSION=0" >> $GITHUB_OUTPUT
           else
-            ARM64_LOCAL_VERSION=$(echo "$LATEST_ARM64_FILE" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | tail -n 1)
             echo "Current local ARM64 version: $ARM64_LOCAL_VERSION"
             echo "ARM64_LOCAL_VERSION=$ARM64_LOCAL_VERSION" >> $GITHUB_OUTPUT
           fi
@@ -106,8 +112,8 @@ jobs:
           if is_newer "$AMD64_WEB" "$AMD64_LOCAL"; then
             echo "New AMD64 version $AMD64_WEB available. Downloading..."
             mkdir -p bin
-            rm -f bin/univpn-linux-64-*.zip
-            curl -L -o "bin/univpn-linux-64-${AMD64_WEB}.zip" "$AMD64_URL"
+            rm -f bin/univpn-linux-64-*.zip bin/univpn-linux-amd64-*.zip
+            curl -fsSL -A "$CURL_UA" -o "bin/univpn-linux-amd64-${AMD64_WEB}.zip" "$AMD64_URL"
             AMD64_DOWNLOADED=true
             ANY_DOWNLOADED=true
           else
@@ -121,8 +127,8 @@ jobs:
           if is_newer "$ARM64_WEB" "$ARM64_LOCAL"; then
             echo "New ARM64 version $ARM64_WEB available. Downloading..."
             mkdir -p bin
-            rm -f bin/univpn-linux-arm64-*.zip
-            curl -L -o "bin/univpn-linux-arm64-${ARM64_WEB}.zip" "$ARM64_URL"
+            rm -f bin/univpn-linux-arm64-*.zip bin/univpn-linux-aarch64-*.zip
+            curl -fsSL -A "$CURL_UA" -o "bin/univpn-linux-arm64-${ARM64_WEB}.zip" "$ARM64_URL"
             ARM64_DOWNLOADED=true
             ANY_DOWNLOADED=true
           else
@@ -136,7 +142,7 @@ jobs:
       - name: Update docker-compose.yml
         if: steps.compare-versions-and-download.outputs.NEW_FILE_DOWNLOADED == 'true' && steps.get-web-version.outputs.PRIMARY_VERSION != ''
         run: |
-          sed -i -E "s/image: triatk\\/univpn:.*/image: triatk\\/univpn:${{ steps.get-web-version.outputs.PRIMARY_VERSION }}/" docker-compose.yml
+          sed -i -E "s|image: triatk/univpn:.*|image: triatk/univpn:${{ steps.get-web-version.outputs.PRIMARY_VERSION }}|" docker-compose.yml
           echo "Updated docker-compose.yml with version ${{ steps.get-web-version.outputs.PRIMARY_VERSION }}"
 
       - name: Update Dockerfile
@@ -154,6 +160,11 @@ jobs:
 
           if [[ -z "$OLD_VERSION" || -z "$NEW_VERSION" ]]; then
             echo "Could not detect version numbers properly. Skipping README update."
+            exit 0
+          fi
+
+          if [[ "$OLD_VERSION" == "$NEW_VERSION" ]]; then
+            echo "README files are already at version $NEW_VERSION."
             exit 0
           fi
 
