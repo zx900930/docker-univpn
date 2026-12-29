@@ -17,7 +17,11 @@ jobs:
       - name: Get latest versions from website
         id: get-web-version
         run: |
-          curl -fsSL -A "$CURL_UA" "https://www.leagsoft.com/doc/article/103197.html" -o /tmp/leagsoft.html
+          curl -fsSL -A "$CURL_UA" \
+            -H "Cache-Control: no-cache" \
+            -H "Pragma: no-cache" \
+            "https://www.leagsoft.com/doc/article/103197.html?_=$(date +%s)" \
+            -o /tmp/leagsoft.html
 
           # --- AMD64 (x86_64): matches both univpn-linux-64-* and univpn-linux-amd64-* ---
           AMD64_LINK=$(grep -ioE "onclick=\"toPage\('https://download\.leagsoft\.com/download/UniVPN/linux/univpn-linux-(64|amd64)-[^']*\.zip', 'package'\)" /tmp/leagsoft.html | head -n 1 || true)
