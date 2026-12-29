@@ -51,7 +51,7 @@ jobs:
           VERSION=$(
             echo "${{ steps.changed-files.outputs.added_files }}" \
               | tr ' ' '\n' \
-              | grep -E '^bin/univpn-linux-(64|amd64|arm64|aarch64)-.*\.zip$' \
+              | grep -E '^bin/univpn-(linux-(64|amd64|x86_64|arm64|aarch64)|linuxarm-64)-.*\.zip$' \
               | sed -E 's/\.zip$//' \
               | grep -oE '[0-9]+(\.[0-9]+)+$' \
               | sort -V \

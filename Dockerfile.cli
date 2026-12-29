@@ -4,7 +4,7 @@ FROM ubuntu:22.04
 
 # Set Arguments
 ARG TARGETARCH
-ARG CLIENT_VERSION=10781.21.0.0831
+ARG CLIENT_VERSION=10781.21.0.1222
 ARG INSTALLER_SOURCE_DIR=/home/UniVPN
 ARG ACTUAL_INSTALL_DIR=/usr/local/UniVPN
 ARG INSTALL_LOG_DIR=${ACTUAL_INSTALL_DIR}/log
@@ -84,25 +84,27 @@ WORKDIR ${INSTALLER_SOURCE_DIR}
 RUN --mount=type=bind,source=bin,target=/tmp/bin \
     ARCH="${TARGETARCH:-$(uname -m)}" && \
     case "$ARCH" in \
-      amd64|x86_64) ARCH_PATTERN="64 amd64" ;; \
-      arm64|aarch64) ARCH_PATTERN="arm64 aarch64" ;; \
+      amd64|x86_64) ARCH_PREFIXES="linux-64 linux-amd64 linux-x86_64" ;; \
+      arm64|aarch64) ARCH_PREFIXES="linux-arm64 linux-aarch64 linuxarm-64" ;; \
       *) echo "Error: Unsupported architecture: $ARCH" && exit 1 ;; \
     esac && \
     ZIP_FILE="" && \
-    for p in $ARCH_PATTERN; do \
-      if [ -f "/tmp/bin/univpn-linux-${p}-${CLIENT_VERSION}.zip" ]; then \
-        ZIP_FILE="/tmp/bin/univpn-linux-${p}-${CLIENT_VERSION}.zip"; \
+    for p in $ARCH_PREFIXES; do \
+      if [ -f "/tmp/bin/univpn-${p}-${CLIENT_VERSION}.zip" ]; then \
+        ZIP_FILE="/tmp/bin/univpn-${p}-${CLIENT_VERSION}.zip"; \
         break; \
       fi; \
     done && \
     if [ -z "$ZIP_FILE" ]; then \
-      for p in $ARCH_PATTERN; do \
-        CANDIDATE=$(ls -1 /tmp/bin/univpn-linux-${p}-*.zip 2>/dev/null | sort -V | tail -n 1 || true); \
-        if [ -n "$CANDIDATE" ]; then \
-          ZIP_FILE="$CANDIDATE"; \
-          break; \
-        fi; \
-      done; \
+      ZIP_FILE=$( \
+        for p in $ARCH_PREFIXES; do \
+          for f in /tmp/bin/univpn-${p}-*.zip; do \
+            [ -e "$f" ] || continue; \
+            ver=$(basename "$f" .zip | grep -oE '[0-9]+(\.[0-9]+)+$' || true); \
+            [ -n "$ver" ] && printf '%s\t%s\n' "$ver" "$f"; \
+          done; \
+        done | sort -V -k1,1 | tail -n 1 | cut -f2- || true \
+      ); \
     fi && \
     if [ -z "$ZIP_FILE" ]; then \
       echo "Error: No UniVPN zip file found in bin/ for architecture $ARCH"; \

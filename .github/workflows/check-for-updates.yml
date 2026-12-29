@@ -17,17 +17,28 @@ jobs:
       - name: Get latest versions from website
         id: get-web-version
         run: |
-          curl -fsSL -A "$CURL_UA" \
+          curl -fsSL --retry 3 --retry-delay 5 -A "$CURL_UA" \
             -H "Cache-Control: no-cache" \
             -H "Pragma: no-cache" \
             "https://www.leagsoft.com/doc/article/103197.html?_=$(date +%s)" \
-            -o /tmp/leagsoft.html
+            | tr -d '\r' > /tmp/leagsoft.html
 
-          # --- AMD64 (x86_64): matches both univpn-linux-64-* and univpn-linux-amd64-* ---
-          AMD64_LINK=$(grep -ioE "onclick=\"toPage\('https://download\.leagsoft\.com/download/UniVPN/linux/univpn-linux-(64|amd64)-[^']*\.zip', 'package'\)" /tmp/leagsoft.html | head -n 1 || true)
-          if [ -n "$AMD64_LINK" ]; then
-            AMD64_URL=$(echo "$AMD64_LINK" | grep -oE "https://[^']+")
-            AMD64_VERSION=$(echo "$AMD64_URL" | grep -oE '[0-9]+(\.[0-9]+)+' | tail -n 1)
+          # Extract all package download URLs from toPage(...) links
+          grep -ioE "onclick=\"toPage\('https://[^']+'[[:space:]]*,[[:space:]]*'package'\)\"" /tmp/leagsoft.html \
+            | grep -ioE "https://[^']+" > /tmp/package_urls.txt || true
+
+          # --- AMD64 (x86_64): matches univpn-linux-64-*, univpn-linux-amd64-*, univpn-linux-x86_64-* ---
+          AMD64_BEST=$(
+            grep -iE "^https://(download|cloud)\.leagsoft\.com/download/UniVPN/linux/univpn-linux-(64|amd64|x86_64)-[^/]*\.zip$" /tmp/package_urls.txt \
+              | while IFS= read -r url; do
+                  ver=$(echo "$url" | grep -oE '[0-9]+(\.[0-9]+)+' | tail -n 1 || true)
+                  [ -n "$ver" ] && printf '%s\t%s\n' "$ver" "$url"
+                done \
+              | sort -V -k1,1 | tail -n 1 || true
+          )
+          if [ -n "$AMD64_BEST" ]; then
+            AMD64_VERSION=$(printf '%s' "$AMD64_BEST" | cut -f1)
+            AMD64_URL=$(printf '%s' "$AMD64_BEST" | cut -f2-)
             echo "Found AMD64 URL: $AMD64_URL (version: $AMD64_VERSION)"
             echo "AMD64_URL=$AMD64_URL" >> $GITHUB_OUTPUT
             echo "AMD64_VERSION=$AMD64_VERSION" >> $GITHUB_OUTPUT
@@ -35,11 +46,19 @@ jobs:
             echo "No AMD64 download link found."
           fi
 
-          # --- ARM64 (Linux ARM) ---
-          ARM64_LINK=$(grep -ioE "onclick=\"toPage\('https://download\.leagsoft\.com/download/UniVPN/[^']*\.zip', 'package'\)" /tmp/leagsoft.html | grep -iE "arm64|aarch64|linux-arm|linux_arm|/arm/" | grep -viE "kylin|uos|xinchuang|itai" | head -n 1 || true)
-          if [ -n "$ARM64_LINK" ]; then
-            ARM64_URL=$(echo "$ARM64_LINK" | grep -oE "https://[^']+")
-            ARM64_VERSION=$(echo "$ARM64_URL" | grep -oE '[0-9]+(\.[0-9]+)+' | tail -n 1)
+          # --- ARM64 (Linux ARM): matches generic Linux ARM installer zips under /UniVPN/linuxarm/ ---
+          ARM64_BEST=$(
+            grep -iE "^https://(download|cloud)\.leagsoft\.com/download/UniVPN/linuxarm/univpn-(linux-arm64|linux-aarch64|linuxarm-64)-[^/]*\.zip$" /tmp/package_urls.txt \
+              | grep -viE "kylin|uos|xinchuang|itai|loongarch|mips" \
+              | while IFS= read -r url; do
+                  ver=$(echo "$url" | grep -oE '[0-9]+(\.[0-9]+)+' | tail -n 1 || true)
+                  [ -n "$ver" ] && printf '%s\t%s\n' "$ver" "$url"
+                done \
+              | sort -V -k1,1 | tail -n 1 || true
+          )
+          if [ -n "$ARM64_BEST" ]; then
+            ARM64_VERSION=$(printf '%s' "$ARM64_BEST" | cut -f1)
+            ARM64_URL=$(printf '%s' "$ARM64_BEST" | cut -f2-)
             echo "Found ARM64 URL: $ARM64_URL (version: $ARM64_VERSION)"
             echo "ARM64_URL=$ARM64_URL" >> $GITHUB_OUTPUT
             echo "ARM64_VERSION=$ARM64_VERSION" >> $GITHUB_OUTPUT
@@ -52,14 +71,14 @@ jobs:
             exit 0
           fi
 
-          PRIMARY_VERSION="${AMD64_VERSION:-${ARM64_VERSION:-}}"
+          PRIMARY_VERSION=$(printf '%s\n' "${AMD64_VERSION:-}" "${ARM64_VERSION:-}" | grep -v '^$' | sort -V | tail -n 1 || true)
           echo "PRIMARY_VERSION=$PRIMARY_VERSION" >> $GITHUB_OUTPUT
 
       - name: Get current local versions
         id: get-local-version
         run: |
           AMD64_LOCAL_VERSION=$(
-            for f in bin/univpn-linux-64-*.zip bin/univpn-linux-amd64-*.zip; do
+            for f in bin/univpn-linux-64-*.zip bin/univpn-linux-amd64-*.zip bin/univpn-linux-x86_64-*.zip; do
               [ -e "$f" ] && basename "$f" .zip | grep -oE '[0-9]+(\.[0-9]+)+$'
             done | sort -V | tail -n 1 || true
           )
@@ -72,7 +91,7 @@ jobs:
           fi
 
           ARM64_LOCAL_VERSION=$(
-            for f in bin/univpn-linux-arm64-*.zip bin/univpn-linux-aarch64-*.zip; do
+            for f in bin/univpn-linux-arm64-*.zip bin/univpn-linux-aarch64-*.zip bin/univpn-linuxarm-64-*.zip; do
               [ -e "$f" ] && basename "$f" .zip | grep -oE '[0-9]+(\.[0-9]+)+$'
             done | sort -V | tail -n 1 || true
           )
@@ -116,8 +135,10 @@ jobs:
           if is_newer "$AMD64_WEB" "$AMD64_LOCAL"; then
             echo "New AMD64 version $AMD64_WEB available. Downloading..."
             mkdir -p bin
-            rm -f bin/univpn-linux-64-*.zip bin/univpn-linux-amd64-*.zip
-            curl -fsSL -A "$CURL_UA" -o "bin/univpn-linux-amd64-${AMD64_WEB}.zip" "$AMD64_URL"
+            curl -fsSL --retry 3 --retry-delay 5 -A "$CURL_UA" -o "/tmp/univpn-linux-amd64-${AMD64_WEB}.zip" "$AMD64_URL"
+            unzip -tq "/tmp/univpn-linux-amd64-${AMD64_WEB}.zip"
+            rm -f bin/univpn-linux-64-*.zip bin/univpn-linux-amd64-*.zip bin/univpn-linux-x86_64-*.zip
+            mv "/tmp/univpn-linux-amd64-${AMD64_WEB}.zip" "bin/univpn-linux-amd64-${AMD64_WEB}.zip"
             AMD64_DOWNLOADED=true
             ANY_DOWNLOADED=true
           else
@@ -131,8 +152,10 @@ jobs:
           if is_newer "$ARM64_WEB" "$ARM64_LOCAL"; then
             echo "New ARM64 version $ARM64_WEB available. Downloading..."
             mkdir -p bin
-            rm -f bin/univpn-linux-arm64-*.zip bin/univpn-linux-aarch64-*.zip
-            curl -fsSL -A "$CURL_UA" -o "bin/univpn-linux-arm64-${ARM64_WEB}.zip" "$ARM64_URL"
+            curl -fsSL --retry 3 --retry-delay 5 -A "$CURL_UA" -o "/tmp/univpn-linux-arm64-${ARM64_WEB}.zip" "$ARM64_URL"
+            unzip -tq "/tmp/univpn-linux-arm64-${ARM64_WEB}.zip"
+            rm -f bin/univpn-linux-arm64-*.zip bin/univpn-linux-aarch64-*.zip bin/univpn-linuxarm-64-*.zip
+            mv "/tmp/univpn-linux-arm64-${ARM64_WEB}.zip" "bin/univpn-linux-arm64-${ARM64_WEB}.zip"
             ARM64_DOWNLOADED=true
             ANY_DOWNLOADED=true
           else
@@ -209,5 +232,12 @@ jobs:
       - name: Build and push Docker images
         if: steps.compare-versions-and-download.outputs.NEW_FILE_DOWNLOADED == 'true'
         run: |
-          docker buildx build --platform linux/amd64,linux/arm64 -f Dockerfile -t triatk/univpn:latest --push .
-          docker buildx build --platform linux/amd64,linux/arm64 -f Dockerfile.cli -t triatk/univpn-cli:latest --push .
+          PRIMARY_VERSION="${{ steps.get-web-version.outputs.PRIMARY_VERSION }}"
+          STD_TAGS="-t triatk/univpn:latest"
+          CLI_TAGS="-t triatk/univpn:latest-cli"
+          if [ -n "$PRIMARY_VERSION" ]; then
+            STD_TAGS="$STD_TAGS -t triatk/univpn:${PRIMARY_VERSION}"
+            CLI_TAGS="$CLI_TAGS -t triatk/univpn:${PRIMARY_VERSION}-cli"
+          fi
+          docker buildx build --platform linux/amd64,linux/arm64 -f Dockerfile $STD_TAGS --push .
+          docker buildx build --platform linux/amd64,linux/arm64 -f Dockerfile.cli $CLI_TAGS --push .

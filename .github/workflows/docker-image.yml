@@ -42,7 +42,7 @@ jobs:
         run: |
           # Extract version across all architecture zips (64, amd64, arm64, aarch64) and pick the highest
           BIN_VERSION=$(
-            for f in bin/univpn-linux-*-*.zip; do
+            for f in bin/univpn-*.zip; do
               [ -e "$f" ] && basename "$f" .zip | grep -oE '[0-9]+(\.[0-9]+)+$'
             done | sort -V | tail -n 1 || true
           )
